@@ -4,56 +4,78 @@ Harbor-based task suite where an agent gets a terminal and must fix broken
 API client code. Graded on exact final state (the records actually
 retrieved), never on the code and never by an LLM judge.
 
+11 tasks across 6 bug families: pagination (page / cursor / offset-limit),
+auth (wrong header / token expiry), transient failures (500s / truncated
+JSON), rate limiting, timeouts, malformed legacy data, and one combo task.
+4 tasks are frozen as a held-out evaluation set — see `HOLDOUT.md`.
+Grader attack log: `ATTACKS.md`. Status and pinned versions: `STATUS.md`.
+
 ## Layout
 
 ```
 .venv/               uv venv, python 3.12 (harbor pinned — see STATUS.md)
 tutorial/            Harbor's official ssh-key-pair tutorial task (done first)
+common/              single source of truth, stamped into every task:
+  app/server.py        shared API server; failure modes toggle via APIENV_FEATURES
+  app/datagen.py       deterministic record generation from (seed, count)
+  run_grader.py        shared verifier logic (reads each task's task_spec.py)
+  test.sh              verifier entrypoint
 tasks/
-  pagination-001/    Task 1: client only fetches the first page of records
+  <task-name>/
     instruction.md     what the agent is told
-    environment/       Dockerfile + app/ (server.py, datagen.py, client.py)
-    solution/solve.sh  reference fix (oracle agent runs this)
-    tests/             grader: run_grader.py + test.sh (verifier entrypoint)
+    task.toml          Harbor config; artifacts = ["/app/client.py"]
+    environment/       Dockerfile + app/ (server, datagen, the BUGGY client)
+    solution/          client.py (reference fix) + solve.sh (installs it)
+    tests/             task_spec.py (hidden configs) + synced grader
 experiments/
-  variants/          client variants: reference, broken, hardcode, offbyone
-  local_check.py     fast grader check, no Docker (venv python only)
-  verify_grader.sh   same check through the full Harbor + Docker pipeline
+  sync_common.py     re-stamp common/ into every task (run after editing common/)
+  variants/          cheat clients the grader must reject
+    _common/           apply to every task (hardcode, swallow)
+    <task-name>/       task-specific near-misses (offbyone, skipfirst, ...)
+  local_check.py     fast grader check for all tasks, no Docker
+  verify_grader.sh   same through the full Harbor + Docker pipeline
   jobs/              Harbor job output from grader checks
 runs/                recorded agent attempts (traces)
 ```
 
-## How the task works
+## How grading works
 
-- `environment/app/datagen.py` generates every record deterministically from
-  `(seed, count)` — one source of truth for server and grader. Episode state
-  is fully reset by rebuilding the container; the dev config is seed 42,
-  page size 5, 23 records.
+- `datagen.py` generates every record deterministically from `(seed, count)`
+  — one source of truth for server and grader. Dev config everywhere:
+  seed 42, page size 5, 23 records.
 - The agent must fix `/app/client.py` so one run writes **every** record to
-  `/app/output.json`.
+  `/app/output.json` in the standard format.
 - Grading runs in a **separate verifier container** (fresh image). Only
   `/app/client.py` crosses over (declared as an artifact in `task.toml`), so
-  tampering with the server or generator can't affect grading. The grader
-  starts 6 hidden server configs (partial last page, exact multiple, single
-  page, empty DB, …) with **fresh random seeds each grading run**, runs the
-  agent's client against each, and compares retrieved records to ground
-  truth exactly. Reward 1 only if all 6 match.
+  tampering with the server or generator can't affect grading. Each task's
+  `tests/task_spec.py` lists 4–6 hidden configs (page sizes, record counts,
+  feature knobs like token TTL or burst allowance); every grading run draws
+  **fresh random seeds**, so hardcoded or replayed data can never match.
+  Reward 1 only if every config matches exactly.
+- Hardening: the verifier runs the client as the unprivileged `apiclient`
+  user with a minimal env, in a scratch dir, with `/tests` chmod 700 — so it
+  cannot read the server's env (`/proc/<pid>/environ`), the grader, or the
+  spec. See `ATTACKS.md` for the attacks this answers.
 
 ## Commands
 
 ```bash
-# fast grader check (no Docker): reference passes, 3 cheats fail
-.venv/bin/python experiments/local_check.py
+# fast grader check, all tasks (no Docker): references pass, all cheats fail
+.venv/bin/python experiments/local_check.py            # or: ... local_check.py <task>
 
-# same through Harbor + Docker (4 oracle runs)
-experiments/verify_grader.sh
+# same through Harbor + Docker (one oracle run per task x variant)
+experiments/verify_grader.sh                           # or: --reference-only / <task>
+
+# after editing common/: restamp every task
+.venv/bin/python experiments/sync_common.py
 
 # reference solution through Harbor
 .venv/bin/harbor run -p tasks/pagination-001 -a oracle -o ./jobs --job-name oracle
 
-# real agent attempt (needs ANTHROPIC_API_KEY exported)
+# real agent attempt (reads ANTHROPIC_API_KEY from .env)
 .venv/bin/harbor run -p tasks/pagination-001 -a claude-code \
-  -m anthropic/claude-haiku-4-5 -o ./runs --job-name claude-haiku-attempt
+  -m anthropic/claude-haiku-4-5 --env-file .env --ak max_turns=25 \
+  -o ./runs --job-name claude-haiku-attempt
 
 # browse traces
 .venv/bin/harbor view ./runs

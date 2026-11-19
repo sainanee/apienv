@@ -1,0 +1,38 @@
+schema_version = "1.4"
+# Only the client script crosses from the agent sandbox into the verifier.
+# Everything else (server.py, datagen.py) is taken pristine from the image,
+# so tampering with the server or generator cannot affect grading.
+artifacts = ["/app/client.py"]
+
+[task]
+name = "apienv/combo-001-flaky-ratelimit"
+version = "1.0.0"
+description = "Fix an API client against transient 500s and burst rate limiting at once"
+keywords = []
+[[task.authors]]
+name = "Madhav"
+
+[metadata]
+difficulty_explanation = "Harder single-file fix: combine retry logic with 429 Retry-After handling"
+category = "software-engineering"
+tags = ["api", "retry", "ratelimit", "debugging", "http"]
+
+[verifier]
+timeout_sec = 600.0
+environment_mode = "separate"
+collect = []
+
+[verifier.env]
+
+[agent]
+timeout_sec = 900.0
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"
+mcp_servers = []
+
+[environment.env]
+
+[solution.env]

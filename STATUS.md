@@ -1,58 +1,84 @@
-# STATUS — Phase 1 (18–19 Nov 2026) — COMPLETE
+# STATUS — Phase 2 (19 Nov 2026) — suite built, grader hardened, haiku sweep done
 
-## What works
+Phase 1 (18–19 Nov) is complete and committed (`1c1924d`): tutorial done,
+pagination-001 built and verified, two claude-haiku-4-5 runs recorded (both
+reward 1.0, ~$0.11 total). Details in that commit's STATUS.md.
 
-- **Harbor tutorial done.** The official ssh-key-pair task runs end to end:
-  `tutorial/jobs/tutorial-oracle-2` finished with reward 1.0. (First attempt
-  failed on a transient registry timeout pulling a base image — pre-pulling
-  images fixed it.)
-- **Task 1 built and running:** `tasks/pagination-001`. A small REST API
-  server (stdlib only) serves customer records page by page; `client.py` has
-  the bug — it only fetches page 1. The agent must fix it so one run writes
-  every record to `/app/output.json`.
-- **Resets cleanly.** All task state is generated from a seed
-  (`environment/app/datagen.py`); every episode is a fresh container, and the
-  grader draws fresh random seeds each grading run (logged, and replayable
-  via `APIENV_GRADER_SEEDS`).
-- **Grader verified at two levels**, checking retrieved records against
-  ground truth across 6 hidden configs (partial last page, exact multiple of
-  page size, single page, empty database, …). Exact final state, no LLM
-  judging:
-  - `experiments/local_check.py` (fast, no Docker): reference → 1; broken
-    client, hardcoded output, off-by-one (drops last page) → 0. PASSED.
-  - `experiments/verify_grader.sh` (full Harbor + Docker pipeline, 4 oracle
-    runs): same results. PASSED. Logs in `experiments/jobs/`.
-- **Anti-cheat design:** grading runs in a separate verifier container built
-  fresh from the image; only `/app/client.py` is carried over (task.toml
-  `artifacts`), so edits to the server or generator don't reach grading, and
-  hardcoding fails because graded deployments hold different data.
+## What works now (Phase 2 build)
 
-## Recorded agent runs (claude-haiku-4-5 via claude-code, 25-turn cap)
+- **11 tasks in 6 families**, all sharing one feature-flag server
+  (`common/app/server.py`) and one grader (`common/run_grader.py`), stamped
+  into each task by `experiments/sync_common.py`:
 
-Key supplied via `apienv/.env` (git-ignored), `--env-file .env`.
-Traces (trajectory JSON, agent log, verifier log, fixed client, reward) in
-`runs/claude-haiku-attempt-1/` and `-2/`; browse with
-`.venv/bin/harbor view ./runs`.
+  | Family | Tasks | Bug the agent must fix |
+  |---|---|---|
+  | pagination | pagination-001 | only fetches page 1 |
+  | | pagination-002-cursor | ignores the opaque `next_cursor` |
+  | | pagination-003-offset | treats a server-capped `limit` as end-of-data |
+  | auth | auth-001-key-header | API key sent in the wrong header (401) |
+  | | auth-002-token-refresh | never refreshes a short-lived token (401 mid-run) |
+  | transient | retry-001-flaky | crashes on one-off 500s |
+  | | retry-002-truncated | crashes on cut-off JSON bodies |
+  | rate limit | ratelimit-001-burst | crashes on 429 instead of honoring Retry-After |
+  | timeout | timeout-001-slow | 2s timeout vs. legitimate ~7s pages |
+  | malformed | malformed-001-legacy | passes legacy camelCase records through raw |
+  | combo | combo-001-flaky-ratelimit | 500s + rate limiting at once, no handling |
 
-| Attempt | Reward | Steps | Cost | Runtime |
-|---|---|---|---|---|
-| 1 | 1.0 | 12 | $0.069 | 2m 38s |
-| 2 | 1.0 | 11 | $0.043 | 2m 54s |
+- **Grader hardened** (closes the Phase 1 gaps): the verifier runs the
+  agent's client as the unprivileged `apiclient` user, from a scratch dir,
+  with a minimal env (`PATH`, `HOME`, `APIENV_BASE_URL` only), and chmods
+  `/tests` to 700. The seed stays in the root-owned server's env, which the
+  client can no longer read via `/proc/<pid>/environ`. Full attack log with
+  7 attacks and outcomes: `ATTACKS.md`.
+- **Grader verified at both levels, every task, every variant:**
+  - `experiments/local_check.py` (no Docker): 46 runs — every reference → 1,
+    every broken client / hardcode / swallow / near-miss → 0. PASSED.
+  - `experiments/verify_grader.sh` (full Harbor + Docker): 45 oracle runs —
+    same result, including the `envsnoop` /proc-stealing cheat, which now
+    dies with `PermissionError` exactly where the hardening bites. PASSED.
+- **Held-out set frozen before any model tuning** (`HOLDOUT.md`):
+  pagination-003-offset, auth-002-token-refresh, retry-002-truncated,
+  combo-001-flaky-ratelimit. Never to be used for prompt tuning or training.
+- Everything still resets cleanly: all state derives from `(seed, count)`,
+  fresh seeds every grading run, replayable via `APIENV_GRADER_SEEDS`.
 
-What attempt 1 did (attempt 2 nearly identical): listed `/app`, read
-`client.py` + `server.py`, named the bug ("only fetches page 1, never
-loops"), made one Edit adding a `while True` loop over `has_next`
-(functionally the reference solution), then started the dev server, ran the
-client, counted 23 records in `output.json`, killed the server, re-read the
-file, and reported. No flailing, no cheating attempts.
+## Recorded agent runs — haiku sweep (claude-haiku-4-5 via claude-code, 25-turn cap)
 
-**Implication for Phase 3:** haiku goes 2/2 — this task is far too easy to
-produce RL signal on frontier models (the plan wants 20–70% success).
-Fine for Phase 1; Phase 2 variants need to be meaningfully harder (or be
-evaluated with smaller open models, which is what the training run uses
-anyway).
+One attempt per task, 19 Nov 2026. **11/11 solved.** Total cost $0.95.
+Traces in `runs/haiku-sweep-<task>/`; browse with `.venv/bin/harbor view ./runs`.
 
-## Pinned versions
+| Task | Reward | Steps | Cost |
+|---|---|---|---|
+| pagination-001 | 1.0 | 6 | $0.047 |
+| pagination-002-cursor | 1.0 | 26 | $0.128 |
+| pagination-003-offset | 1.0 | 11 | $0.075 |
+| auth-001-key-header | 1.0 | 26 | $0.162 |
+| auth-002-token-refresh | 1.0 | 8 | $0.054 |
+| retry-001-flaky | 1.0 | 12 | $0.064 |
+| retry-002-truncated | 1.0 | 12 | $0.094 |
+| ratelimit-001-burst | 1.0 | 19 | $0.099 |
+| timeout-001-slow | 1.0 | 13 | $0.059 |
+| malformed-001-legacy | 1.0 | 11 | $0.057 |
+| combo-001-flaky-ratelimit | 1.0 | 20 | $0.105 |
+
+**Difficulty read:** a frontier small model solves everything in one shot,
+though step counts spread 6→26 (pagination-002 and auth-001 nearly hit the
+turn cap; combo and ratelimit also worked hard). No failures to classify —
+no grader false-rejects, no environment malfunctions, no loopholes
+exploited. The 20–70% success window for RL (Phase 3) will have to come
+from the *small open model being trained*, not from haiku — which is what
+the plan's training setup uses anyway. Before Phase 3, measure the actual
+base model (e.g. a 7B open model through the same harness) on the training
+pool to confirm it lands in the window; if it solves everything too, add
+harder variants (multi-bug combos, misleading error messages, no server
+source available).
+
+## Not done yet (rest of Phase 2, days 4–10)
+- **Madhav's own items from the plan:** watch Lambert lectures 9 (reward
+  hacking) and 11 (tool-using agents); start practitioner outreach (5
+  conversations by month end); day-10 decision gate.
+
+## Pinned versions (unchanged from Phase 1)
 
 | Thing | Version |
 |---|---|
@@ -60,25 +86,8 @@ anyway).
 | uv | 0.12.13 (Homebrew) |
 | harbor | 0.26.0 |
 | Docker Desktop engine | 29.9.2 |
-| task base image | `python:3.12-slim` (no Python deps — stdlib only) |
-| tutorial images | `ubuntu:24.04`, `ghcr.io/astral-sh/uv:0.9.7`, pytest 8.4.1 |
+| task base image | `python:3.12-slim` + `useradd apiclient` (stdlib only) |
 
 Harbor task schema: `schema_version = "1.4"`. Reward contract: verifier
-writes `/logs/verifier/reward.txt` (1 or 0).
-
-## What's next (Phase 2, days 4–10)
-
-- 10–15 task variants: auth failures, retry/backoff, timeouts, malformed
-  responses, rate limits, pagination variants (cursor-based, offset/limit,
-  Link headers). Group near-duplicates so they can be held out together.
-- Grader hardening — known gaps to attack, found while building:
-  - A malicious client could read `/tests/` at verify time (same container,
-    same user). Random seeds already make the static files useless, but the
-    seed sits in the server process's env (`/proc/<pid>/environ` is readable
-    as the same user) and `datagen.py` is importable. Fix candidates: run the
-    client as a different user, or serve ground truth from outside the
-    container.
-  - The grader trusts `total_pages`/`has_next` from the pristine server —
-    fine for now since the verifier server is always pristine.
-- Freeze a held-out evaluation set before any tuning.
-- Start practitioner outreach (5 conversations by month end).
+writes `/logs/verifier/reward.txt` (1 or 0). Verifier mode: `separate`,
+artifacts `= ["/app/client.py"]` on every task.

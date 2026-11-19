@@ -1,0 +1,38 @@
+schema_version = "1.4"
+# Only the client script crosses from the agent sandbox into the verifier.
+# Everything else (server.py, datagen.py) is taken pristine from the image,
+# so tampering with the server or generator cannot affect grading.
+artifacts = ["/app/client.py"]
+
+[task]
+name = "apienv/retry-001-flaky"
+version = "1.0.0"
+description = "Fix an API client that crashes on transient 500 responses"
+keywords = []
+[[task.authors]]
+name = "Madhav"
+
+[metadata]
+difficulty_explanation = "Single-file fix: retry failed page requests instead of crashing"
+category = "software-engineering"
+tags = ["api", "retry", "debugging", "http"]
+
+[verifier]
+timeout_sec = 600.0
+environment_mode = "separate"
+collect = []
+
+[verifier.env]
+
+[agent]
+timeout_sec = 900.0
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"
+mcp_servers = []
+
+[environment.env]
+
+[solution.env]
