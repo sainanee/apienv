@@ -171,3 +171,25 @@ source available).
 Harbor task schema: `schema_version = "1.4"`. Reward contract: verifier
 writes `/logs/verifier/reward.txt` (1 or 0). Verifier mode: `separate`,
 artifacts `= ["/app/client.py"]` on every task.
+
+## GPU training run — prepped, waiting on Azure quota (9 Dec 2026)
+
+- Compute: Arbor's Azure startup credits — $9,580.45 of $10k left, expire
+  28 Apr 2028, billing profile under madhav@usearbor.ai. The run is $0 cash.
+- Quota: NC A100 v4 (1x A100 80GB, East US 2) filed as support request
+  2612090030004514 (self-serve adjust was refused; ticket pending).
+- Scaffold in `experiments/training/`: bootstrap.sh (driver/Docker/TRL main +
+  OpenEnv v0.15.0 pinned), make_pool.sh (copies the 3 training tasks; OpenEnv
+  skips symlinks), serve_vllm.sh + serve_harbor.sh + train.sh (TRL's
+  async_grpo_harbor example: HarnessAsyncGRPOTrainer, docker sandbox, local
+  tasks dir, LoRA r=32 on Qwen3.5-9B, single-GPU memory split), README.md
+  (az commands, sanity ladder, before/after eval plan, risks).
+- API facts verified against TRL main docs + OpenEnv v0.15.0 source: local
+  dataset dirs OK, sandbox `docker` OK, MAX_CONCURRENT_ENVS >= rollouts+1,
+  OpenEnv checkout tag must match installed wheel (PYTHONPATH trick).
+- Caveat logged: training harness is mini-swe-agent (in-sandbox), baseline
+  window was measured with terminus-2 — re-measure pool rates during the
+  sanity ladder.
+- Google for Startups: application rejected 13 Nov (team verification),
+  replied same day (case #00320470), no response in 4 weeks — follow-up nudge
+  pending Madhav's go-ahead.
