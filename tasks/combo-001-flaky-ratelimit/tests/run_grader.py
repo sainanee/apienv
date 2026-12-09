@@ -155,8 +155,13 @@ def run_config(index: int, cfg: dict, seed: int) -> tuple[bool, str]:
                 os.chown(path, user.pw_uid, user.pw_gid)
             os.chmod(workdir, 0o700)
 
+        # Blind tasks ship only compiled bytecode in the image.
+        server_script = os.path.join(APP_DIR, "server.py")
+        if not os.path.exists(server_script):
+            server_script = os.path.join(APP_DIR, "server.pyc")
+
         server = subprocess.Popen(
-            [sys.executable, os.path.join(APP_DIR, "server.py")],
+            [sys.executable, server_script],
             cwd=APP_DIR,
             env=server_env,
             stdout=subprocess.DEVNULL,

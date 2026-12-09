@@ -1,4 +1,84 @@
-# STATUS — Phase 2 (19 Nov 2026) — suite built, grader hardened, haiku sweep done
+# STATUS — Phase 3 started (9 Dec 2026) — baseline scaffold built and smoke-tested
+
+## Phase 3 baseline scaffold (9 Dec)
+
+- **Scaffold = Harbor's built-in `terminus-2` bash agent**, not a hand-rolled
+  one: it is the same external-agent pattern `trl.experimental.harbor` drives
+  during GRPO rollouts (OpenAI-compatible endpoint via LiteLLM, `api_base`,
+  `max_turns`, `temperature`, even `collect_rollout_details` for logprobs).
+  Baseline and training therefore share one scaffold, as the plan requires.
+- `experiments/baseline/sweep.sh` — 8 attempts × 7 training-pool tasks
+  (holdout excluded) in one Harbor job; model/endpoint swappable via
+  `MODEL=` / `API_BASE=` env vars. `experiments/baseline/summarize.py`
+  prints per-task success vs the 20–70% RL window. See
+  `experiments/baseline/README.md`.
+- **Task image now includes tmux** (`sync_common.py` Dockerfile template):
+  terminus-2 runs the shell through tmux and its runtime self-install fails
+  on the slim image (apt lists deleted, no compiler). Baked in instead —
+  also saves 1–2 min/episode during RL. All 11 tasks restamped;
+  `local_check.py` re-passed (46/46).
+- **Smoke test passed** (`runs/terminus-smoke`): terminus-2 +
+  claude-haiku-4-5 on pagination-001 → reward 1.0, 0 exceptions, $0.04.
+- **Baseline run (9 Dec, `runs/qwen35-9b-baseline-v2`)**: Qwen3.5-9B
+  (Apache-2.0 open weights, the GRPO training candidate; the plan's
+  qwen3-8b no longer exists on OpenRouter) via OpenRouter, 8 attempts × 7
+  training tasks = 56 episodes, temp 0.7, 25-turn cap, max_tokens 8192.
+  **55/56 solved (98%), zero exceptions, $0.52.** Every task >70% →
+  0/7 in the 20–70% RL window:
+
+  | task | rate | | task | rate |
+  |---|---|---|---|---|
+  | auth-001-key-header | 100% | | ratelimit-001-burst | 100% |
+  | malformed-001-legacy | 100% | | retry-001-flaky | 100% |
+  | pagination-001 | 88% | | timeout-001-slow | 100% |
+  | pagination-002-cursor | 100% | | | |
+
+  Lessons: (1) `-p` takes ONE path — use `-p tasks` + `-i` globs for
+  multi-task jobs (first attempt silently ran only the last task);
+  (2) free-tier OpenRouter 402s on terminus's default 131k max_tokens —
+  capped via `llm_call_kwargs`; credits now funded ($10).
+- **Verdict: the original pool is too easy for the training model** — so it
+  was hardened the same day (below).
+
+## Hardened tasks (9 Dec) — calibrated into the RL window
+
+Four new tasks built on three levers, each verified (local_check + Harbor
+oracle) and swept 8× on Qwen3.5-9B per iteration (~$0.30/iteration):
+
+1. **Blind tasks** — image ships only compiled bytecode (`server.pyc`, -OO,
+   features baked into the module, no APIENV env leak); the agent must debug
+   the API empirically. Machinery: `BLIND = True` in task_spec.py →
+   sync_common bakes DEFAULT_FEATURES and adds a compileall+rm layer.
+2. **`mislead` server feature** — flaky 500s present as 403 auth errors;
+   rate limiting presents as 500 with no Retry-After.
+3. **`shortpage` server feature** — first attempt at some non-final pages
+   returns a valid-JSON 200 with half the records. Silent data loss: the
+   only failure mode blanket retrying cannot fix; clients must *verify*
+   completeness (page_size/total_records) and refetch.
+
+  | Task | Mechanisms | Qwen3.5-9B | Verdict |
+  |---|---|---|---|
+  | combo-002-token-gauntlet | token TTL × ratelimit × flaky, source visible | 50% | **train** |
+  | blind-002-storm | flaky+ratelimit+truncated+slow+shortpage, blind | 25% | **train** |
+  | blind-001-cursor-legacy | cursor+legacy schema, blind | 75% | train (edge) |
+  | mislead-001-gaslight | mislead+shortpage, blind | 0% | **headroom eval** |
+  | pagination-001 (orig.) | plain pagination | 88% | edge |
+
+  Iteration history on storm/gaslight: visible failure modes alone → 88%
+  (blanket retry beats anything loud); `slow` 12s pages → no change (agents
+  omit urlopen timeouts); `shortpage` → storm 25%, gaslight 0% across three
+  easing attempts (every agent fails by silent count mismatch at scale —
+  completeness validation is absent from the base model's repertoire).
+
+- **Training pool for GRPO**: combo-002 (50%), blind-002-storm (25%),
+  blind-001 (75%). gaslight stays out as a frozen headroom eval: it shares
+  the shortpage mechanism with storm, so post-training transfer
+  storm→gaslight is the generalization result worth reporting.
+- **Grader integrity maintained**: every iteration re-passed local_check
+  (references 1, broken/cheats 0) and Harbor oracle before sweeping.
+- OpenRouter spend so far: $3.58 of $10.
+
+# Phase 2 (19 Nov 2026) — suite built, grader hardened, haiku sweep done
 
 Phase 1 (18–19 Nov) is complete and committed (`1c1924d`): tutorial done,
 pagination-001 built and verified, two claude-haiku-4-5 runs recorded (both

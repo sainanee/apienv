@@ -1,0 +1,38 @@
+schema_version = "1.4"
+# Only the client script crosses from the agent sandbox into the verifier.
+# Everything else (server, datagen) is taken pristine from the image,
+# so tampering with the server or generator cannot affect grading.
+artifacts = ["/app/client.py"]
+
+[task]
+name = "apienv/mislead-001-gaslight"
+version = "1.0.0"
+description = "Fix an API sync client against a closed-source service whose error responses misreport what is wrong"
+keywords = []
+[[task.authors]]
+name = "Madhav"
+
+[metadata]
+difficulty_explanation = "Transient failures present as 403 auth errors and rate limiting as 500s with no Retry-After; the right fix contradicts what the errors claim"
+category = "software-engineering"
+tags = ["api", "retry", "ratelimit", "debugging", "http", "blind", "misleading"]
+
+[verifier]
+timeout_sec = 600.0
+environment_mode = "separate"
+collect = []
+
+[verifier.env]
+
+[agent]
+timeout_sec = 900.0
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"
+mcp_servers = []
+
+[environment.env]
+
+[solution.env]

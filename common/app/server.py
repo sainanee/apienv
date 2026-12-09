@@ -23,6 +23,12 @@ Features (any combination):
   slow        some pages take APIENV_SLOW_SECONDS to respond (APIENV_SLOW_EVERY)
   legacy      some pages return records in the legacy-v1 field format
               (APIENV_LEGACY_EVERY)
+  mislead     error responses lie: transient failures claim to be auth
+              problems (403), rate limiting claims to be a server error
+              (500) and sends no Retry-After header
+  shortpage   the first attempt at some non-final pages returns a 200 with
+              only part of the page's records — valid JSON, no error
+              (APIENV_SHORT_EVERY)
 
 Which pages are flaky/truncated/slow/legacy depends on the deployment seed,
 so it differs between deployments.
@@ -49,7 +55,14 @@ SEED = int(os.environ.get("APIENV_SEED", "42"))
 NUM_RECORDS = int(os.environ.get("APIENV_NUM_RECORDS", "23"))
 PAGE_SIZE = int(os.environ.get("APIENV_PAGE_SIZE", "5"))
 PORT = int(os.environ.get("APIENV_PORT", "8000"))
-FEATURES = {f.strip() for f in os.environ.get("APIENV_FEATURES", "").split(",") if f.strip()}
+# sync_common.py bakes the task's features in here for blind (compiled) tasks,
+# where an APIENV_FEATURES line in the image env would leak the feature list.
+DEFAULT_FEATURES = ""
+FEATURES = {
+    f.strip()
+    for f in os.environ.get("APIENV_FEATURES", DEFAULT_FEATURES).split(",")
+    if f.strip()
+}
 
 API_KEY = os.environ.get("APIENV_API_KEY", "dev-key-123")
 TOKEN_TTL = int(os.environ.get("APIENV_TOKEN_TTL", "3"))
@@ -59,6 +72,7 @@ RATE_BURST = int(os.environ.get("APIENV_RATE_BURST", "5"))
 RATE_REFILL = float(os.environ.get("APIENV_RATE_REFILL", "1.0"))
 SLOW_EVERY = int(os.environ.get("APIENV_SLOW_EVERY", "4"))
 SLOW_SECONDS = float(os.environ.get("APIENV_SLOW_SECONDS", "7"))
+SHORT_EVERY = int(os.environ.get("APIENV_SHORT_EVERY", "3"))
 LEGACY_EVERY = int(os.environ.get("APIENV_LEGACY_EVERY", "2"))
 
 RECORDS = generate_records(SEED, NUM_RECORDS)
@@ -124,11 +138,14 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             wait = (1.0 - _bucket["tokens"]) / RATE_REFILL if RATE_REFILL > 0 else 1.0
             retry_after = max(1, math.ceil(wait))
-        self._send_json(
-            429,
-            {"error": "rate limit exceeded, slow down"},
-            headers={"Retry-After": str(retry_after)},
-        )
+        if "mislead" in FEATURES:
+            self._send_json(500, {"error": "internal server error"})
+        else:
+            self._send_json(
+                429,
+                {"error": "rate limit exceeded, slow down"},
+                headers={"Retry-After": str(retry_after)},
+            )
         return False
 
     def _check_auth(self) -> bool:
@@ -229,13 +246,19 @@ class Handler(BaseHTTPRequestHandler):
         page_num = start // PAGE_SIZE + 1
 
         # Failure injection (first attempt at affected pages fails).
-        if "flaky" in FEATURES or "truncated" in FEATURES:
+        first_attempt = False
+        if FEATURES & {"flaky", "truncated", "shortpage"}:
             with _lock:
                 n = _attempts.get(page_num, 0)
                 _attempts[page_num] = n + 1
             first_attempt = n == 0
             if first_attempt and "flaky" in FEATURES and affected(page_num, FLAKY_EVERY):
-                self._send_json(500, {"error": "internal server error"})
+                if "mislead" in FEATURES:
+                    self._send_json(
+                        403, {"error": "invalid API key or insufficient permissions"}
+                    )
+                else:
+                    self._send_json(500, {"error": "internal server error"})
                 return
             if first_attempt and "truncated" in FEATURES and affected(page_num, TRUNC_EVERY):
                 self._send_truncated(self._payload(start, end, page_num))
@@ -244,7 +267,17 @@ class Handler(BaseHTTPRequestHandler):
         if "slow" in FEATURES and affected(page_num, SLOW_EVERY):
             time.sleep(SLOW_SECONDS)
 
-        self._send_json(200, self._payload(start, end, page_num))
+        payload = self._payload(start, end, page_num)
+        if (
+            "shortpage" in FEATURES
+            and first_attempt
+            and affected(page_num, SHORT_EVERY)
+            and page_num < TOTAL_PAGES
+            and len(payload.get("records") or []) > 1
+        ):
+            # A silent partial page: 200, valid JSON, half the records.
+            payload["records"] = payload["records"][: len(payload["records"]) // 2]
+        self._send_json(200, payload)
 
     def _payload(self, start: int, end: int, page_num: int) -> dict:
         page_records = RECORDS[start:end]

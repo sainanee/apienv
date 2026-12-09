@@ -1,0 +1,38 @@
+schema_version = "1.4"
+# Only the client script crosses from the agent sandbox into the verifier.
+# Everything else (server, datagen) is taken pristine from the image,
+# so tampering with the server or generator cannot affect grading.
+artifacts = ["/app/client.py"]
+
+[task]
+name = "apienv/blind-002-storm"
+version = "1.0.0"
+description = "Fix an API sync client against a closed-source service with transient 500s, rate limiting, and truncated responses"
+keywords = []
+[[task.authors]]
+name = "Madhav"
+
+[metadata]
+difficulty_explanation = "No server source and three interacting failure modes to diagnose empirically"
+category = "software-engineering"
+tags = ["api", "retry", "ratelimit", "debugging", "http", "blind"]
+
+[verifier]
+timeout_sec = 600.0
+environment_mode = "separate"
+collect = []
+
+[verifier.env]
+
+[agent]
+timeout_sec = 900.0
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"
+mcp_servers = []
+
+[environment.env]
+
+[solution.env]
