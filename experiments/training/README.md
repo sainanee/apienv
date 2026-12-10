@@ -96,13 +96,25 @@ MODEL=openai/Qwen/Qwen3.5-9B K=8 bash experiments/baseline/sweep.sh <job-name>
 - **trl.experimental drifts**: run the example script with `--help` first; flag
   names in `train.sh` match the Dec 2026 docs but the module is explicitly
   unstable. The OpenEnv checkout tag must equal the installed openenv version.
-- **Harness mismatch vs baseline**: the 20–70% window was measured with
-  terminus-2; training uses the example's in-sandbox harness (`mini-swe-agent`
-  by default). Rates may shift a bit — re-measure the pool with the training
-  harness during the sanity ladder (that's what step 1–2 traces tell you).
-- **agent_step_limit=12** (TRL example default) may be tight for storm
-  (multi-page + retries + completeness check). If traces die at the step limit
-  without finishing, raise it to ~20 in the example script's factory args.
+- ~~Harness mismatch vs baseline~~ **resolved by the 10 Dec dry run**
+  (`dryrun_sweep.sh`, results in dryrun/SUMMARY.md, run locally against
+  OpenRouter Qwen3.5-9B): terminus-2 is a built-in OpenEnv seam, so training
+  uses the same harness as the calibration and evals. K=8 rates under it:
+  blind-001 **8/8**, storm **4/8**, combo-002 **6/8** (2 at the 900s cap) —
+  ~25 pts above the Phase 3 calibration across the board (check sampling
+  temperature / turn-limit defaults before the run). mini-swe-agent was
+  rejected: 16/22 rollouts errored (900s timeouts, flaky model resolution),
+  3–6× slower.
+- **blind-001 at 8/8 gives GRPO zero advantage signal.** If it's still ~100%
+  under training sampling, swap it out of the pool (make_pool.sh) and train
+  on storm + combo-002 only.
+- **Raise the example's factory args**: `agent_timeout_sec` 300 → ≥900
+  (combo-002 legitimately needs it) and `agent_step_limit` 12 → ~60
+  (terminus-2 averaged 20–35 turns on the pool).
+- **Mac-Docker note (local dry runs only)**: `--expose direct` works for
+  host-side harnesses (terminus-2) but in-sandbox harnesses can't reach the
+  host's 127.0.0.1 capture proxy — use the default gradio tunnel. On the Linux
+  VM this doesn't apply.
 - **Timebox**: per PLAN.md, if infra fights back >3 days, cut scope (2B model
   or fewer tasks) rather than extend.
 

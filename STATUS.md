@@ -193,3 +193,20 @@ artifacts `= ["/app/client.py"]` on every task.
 - Google for Startups: application rejected 13 Nov (team verification),
   replied same day (case #00320470), no response in 4 weeks — follow-up nudge
   pending Madhav's go-ahead.
+
+## Harness dry run — local, no GPU (10 Dec 2026)
+
+- Ran the OpenEnv rollout path (docker sandbox, capture proxy, verifier
+  reward) on the Mac against OpenRouter Qwen3.5-9B: K=8 x 3 pool tasks x 2
+  harnesses (experiments/training/dryrun_sweep.sh).
+- terminus-2 (= baseline harness, built-in OpenEnv seam): blind-001 8/8,
+  storm 4/8, combo-002 6/8 (2 timeouts at 900s). 0 capture failures,
+  139-534s/rollout. Chosen as the training harness — harness-mismatch risk
+  closed.
+- mini-swe-agent rejected: 16/22 errored (900s timeouts, ModelNotFoundError
+  flakes), 3-6x slower.
+- Actions folded into runbook: --harness terminus-2 in train.sh;
+  agent_timeout_sec >=900 and agent_step_limit ~60; blind-001 likely too easy
+  now (8/8 -> zero GRPO advantage) — re-check and maybe drop from pool.
+- Rates ~25pts above Phase 3 calibration uniformly; check sampling-config
+  parity before the GPU run.
