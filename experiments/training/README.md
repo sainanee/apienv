@@ -1,4 +1,4 @@
-# GRPO training run — Azure A100 runbook
+# GRPO training run — GPU box runbook (Lambda H100 / Azure A100)
 
 One small GRPO run on the 3-task in-window pool (Phase 3 of the plan), using
 TRL's Harbor integration. The scaffold is TRL's own `async_grpo_harbor` example
@@ -18,13 +18,29 @@ Key source facts (checked in OpenEnv v0.15.0 source):
 - Task discovery **skips symlinked folders** → the pool must be real copies (`make_pool.sh`).
 - CLI sandbox values: `e2b | modal | docker`.
 
-## 0. Create the VM (after quota ticket 2612090030004514 is approved)
+## 0. Create the box
+
+**Primary: Lambda Cloud 1x H100 PCIe 80GB (~$3.79/h, per-minute billing).**
+Azure denied A100 quota on the startup subscription (ticket 2612090030004514,
+11 Dec: "capacity constraints … unable to approve for this subscription type").
+
+1. In the Lambda console (cloud.lambda.ai): add the Mac's SSH public key, then
+   launch `gpu_1x_h100_pcie` (any region with capacity; pick the biggest
+   filesystem offered). Instances are full Ubuntu VMs, user `ubuntu`, with
+   NVIDIA drivers + Docker preinstalled (bootstrap's driver/Docker stages
+   self-skip).
+2. Note the IP; `ssh ubuntu@<ip>` must work before proceeding.
+
+**TERMINATE (not just stop) when idle** — Lambda bills while the instance
+exists. Artifacts to keep (LoRA checkpoints, traces, eval JSONs) must be
+rsync'd back to the Mac first; the filesystem dies with the instance unless a
+persistent filesystem was attached at launch.
+
+<details>
+<summary>Azure fallback (if quota ever lands)</summary>
 
 ```bash
 az group create -n arbor-rl -l eastus2
-```
-
-```bash
 az vm create -g arbor-rl -n a100-rl -l eastus2 \
   --size Standard_NC24ads_A100_v4 \
   --image Canonical:ubuntu-24_04-lts:server:latest \
@@ -32,22 +48,17 @@ az vm create -g arbor-rl -n a100-rl -l eastus2 \
   --admin-username madhav --generate-ssh-keys
 ```
 
-Optional (instead of the apt driver install in bootstrap.sh):
-
-```bash
-az vm extension set -g arbor-rl --vm-name a100-rl --publisher Microsoft.HpcCompute --name NvidiaGpuDriverLinux
-```
-
-Costs come off the $9,580 startup credit (~$3.70/h pay-as-you-go for NC24ads).
-**Deallocate when idle**: `az vm deallocate -g arbor-rl -n a100-rl`.
+~$3.70/h off the startup credit. Deallocate when idle.
+</details>
 
 ## 1. Ship code + bootstrap
 
 ```bash
-rsync -av --exclude runs --exclude jobs --exclude .env ~/rlgym/apienv/ a100-rl:~/rl/apienv/
+rsync -av --exclude runs --exclude jobs --exclude .env ~/rlgym/apienv/ ubuntu@<ip>:~/rl/apienv/
 ```
 
-On the box (reboot + re-run after the driver stage; re-login after the docker-group stage):
+On the box (on Lambda this runs straight through; on Azure, reboot + re-run
+after the driver stage, re-login after the docker-group stage):
 
 ```bash
 bash ~/rl/apienv/experiments/training/bootstrap.sh
@@ -89,10 +100,10 @@ MODEL=openai/Qwen/Qwen3.5-9B K=8 bash experiments/baseline/sweep.sh <job-name>
 ## 4. Known risks / knobs
 
 - **Single-GPU squeeze**: TRL's example assumes 2 GPUs (vLLM on 0, trainer on 1).
-  Here both share one A100 80GB: vLLM at `VLLM_MEM_UTIL=0.45` (~36 GB), trainer
-  LoRA+activation-checkpointing in the rest. If it OOMs: 0.40, shorter
-  `max_completion_length`, or file quota for `NC48ads_A100_v4` (2 GPUs) and use
-  the example's stock layout.
+  Here both share one 80GB card (H100 PCIe or A100): vLLM at
+  `VLLM_MEM_UTIL=0.45` (~36 GB), trainer LoRA+activation-checkpointing in the
+  rest. If it OOMs: 0.40, shorter `max_completion_length`, or a 2-GPU instance
+  (Lambda `gpu_2x_h100_pcie` / Azure NC48ads) with the example's stock layout.
 - **trl.experimental drifts**: run the example script with `--help` first; flag
   names in `train.sh` match the Dec 2026 docs but the module is explicitly
   unstable. The OpenEnv checkout tag must equal the installed openenv version.
@@ -117,6 +128,27 @@ MODEL=openai/Qwen/Qwen3.5-9B K=8 bash experiments/baseline/sweep.sh <job-name>
   VM this doesn't apply.
 - **Timebox**: per PLAN.md, if infra fights back >3 days, cut scope (2B model
   or fewer tasks) rather than extend.
+
+## What actually ran (15 Dec 2026, Jarvislabs 1× H100 80GB)
+
+The run that completed: 40 steps, 4h07m, TRAIN_EXIT=0, artifacts in
+`runs/gpu-40steps/` (final LoRA adapter + checkpoint-40 + all three logs).
+Single-GPU memory config that fits vLLM + trainer together:
+
+- vLLM: `VLLM_MEM_UTIL=0.30 VLLM_MAX_SEQS=32 VLLM_MAX_LEN=65536` (~24 GiB).
+  Qwen3.5-9B is hybrid-Mamba: every decode seq needs a Mamba cache block, so
+  max-num-seqs must be cut when mem-util is low.
+- Trainer: `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, and —
+  **box-local patch, not in this repo** — `token_budget=40960` inserted as the
+  first arg of `AsyncGRPOConfig(...)` in the TRL checkout's
+  `examples/async_grpo_harbor/async_grpo_harbor.py` (~line 315).
+  `token_budget` defaults to vLLM's `max_model_len`; the TokenBudgetBatcher
+  packs every forward pass to that budget regardless of `num_generations`, so
+  at 65536 the trainer peaked ~55 GiB and OOM'd next to vLLM. Re-apply this
+  patch after any fresh TRL checkout or box rebuild.
+- Jarvislabs pause wipes everything outside `/home`: after each resume,
+  reinstall python3.12 via deadsnakes PPA (venv symlinks break otherwise) and
+  expect a new public IP + host key.
 
 ## References
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# One-time setup for the Azure NC24ads_A100_v4 box (Ubuntu 24.04).
+# One-time setup for a GPU box (Ubuntu 22.04/24.04): Azure NC-series or Lambda Cloud.
+# On Lambda, drivers + Docker ship preinstalled, so those stages self-skip.
 # Run as the admin user: bash bootstrap.sh
 # Safe to re-run; each stage checks before acting.
 set -euo pipefail
@@ -9,7 +10,16 @@ mkdir -p "$WORK"
 
 echo "== base packages =="
 sudo apt-get update -y
-sudo apt-get install -y build-essential git tmux curl ca-certificates python3.12-venv
+sudo apt-get install -y build-essential git tmux curl ca-certificates
+# Prefer python3.12; fall back to the distro python3 (>=3.10 needed) on 22.04.
+if apt-cache show python3.12-venv >/dev/null 2>&1; then
+  sudo apt-get install -y python3.12-venv
+  PY=python3.12
+else
+  sudo apt-get install -y python3-venv python3-dev
+  PY=python3
+fi
+"$PY" -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
 
 echo "== NVIDIA driver =="
 if ! command -v nvidia-smi >/dev/null 2>&1; then
@@ -41,7 +51,7 @@ cd trl
 [ -d OpenEnv ] || git clone --depth 1 --branch v0.15.0 https://github.com/openenv/OpenEnv.git OpenEnv
 
 if [ ! -d "$WORK/.venv" ]; then
-  python3.12 -m venv "$WORK/.venv"
+  "${PY:-python3}" -m venv "$WORK/.venv"
 fi
 # shellcheck disable=SC1091
 source "$WORK/.venv/bin/activate"
