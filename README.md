@@ -4,6 +4,11 @@ Harbor-based task suite where an agent gets a terminal and must fix broken
 API client code. Graded on exact final state (the records actually
 retrieved), never on the code and never by an LLM judge.
 
+**Start with [REPORT.md](REPORT.md)** — the full build report: environment
+design, grader hardening (7 documented attacks), difficulty calibration on
+the training model, a 40-step GRPO run on one H100, and the honest
+before/after result. Every number in it reproduces from this repo.
+
 11 tasks across 6 bug families: pagination (page / cursor / offset-limit),
 auth (wrong header / token expiry), transient failures (500s / truncated
 JSON), rate limiting, timeouts, malformed legacy data, and one combo task.
