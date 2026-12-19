@@ -15,6 +15,22 @@ JSON), rate limiting, timeouts, malformed legacy data, and one combo task.
 4 tasks are frozen as a held-out evaluation set — see `HOLDOUT.md`.
 Grader attack log: `ATTACKS.md`. Status and pinned versions: `STATUS.md`.
 
+## Quickstart
+
+```bash
+# 1. Grader integrity check — pure stdlib, no venv, no Docker, any Python 3.10+.
+#    References must score 1, every broken/cheating client must score 0 (~6 min).
+python3 experiments/local_check.py
+
+# 2. Everything else (oracle runs, agent attempts, sweeps) needs Harbor + Docker:
+uv venv --python 3.12
+uv pip install harbor==0.26.0 postgrest==2.34.1
+#    (postgrest pinned: newer releases break harbor 0.26.0's CLI imports)
+
+# 3. Full oracle matrix through Harbor + Docker:
+experiments/verify_grader.sh
+```
+
 ## Layout
 
 ```

@@ -335,12 +335,18 @@ moment they finish.
 
 > **Primer.** Everything below assumes only this repo, Docker, and an
 > OpenAI-compatible model endpoint. The grader-integrity checks need no
-> GPU and no Docker; the full oracle matrix needs Docker; the training run
-> needs one H100 and the runbook.
+> GPU, no Docker, and no installs at all; the full oracle matrix needs
+> Docker and Harbor (versions pinned in the README Quickstart); the
+> training run needs one H100 and the runbook. This section was verified
+> against a fresh clone of the public repo on a machine that followed only
+> what is written here.
 
 ```bash
-# grader integrity, no Docker needed          # full oracle matrix (Docker)
-.venv/bin/python experiments/local_check.py   # bash experiments/verify_grader.sh
+# grader integrity — pure stdlib, no venv, no Docker (verified on a cold clone)
+python3 experiments/local_check.py
+
+# full oracle matrix (needs Harbor + Docker; setup: README Quickstart)
+bash experiments/verify_grader.sh
 
 # K=8 baseline sweep on any OpenAI-compatible endpoint
 MODEL=openrouter/qwen/qwen3.5-9b K=8 bash experiments/baseline/sweep.sh my-sweep
